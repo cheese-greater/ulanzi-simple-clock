@@ -40,7 +40,7 @@
 #define USE_12_HOUR  1   // 1 = 12-hour (no leading zero), 0 = 24-hour
 
 // Clock colour. With USE_TIME_OF_DAY_COLOR 1 it follows the sun in Dracula theme
-// colours: purple at night, pink at dawn, orange at sunrise, yellow in the
+// colours: red at night, pink at dawn, orange at sunrise, yellow in the
 // morning, cyan at midday, yellow in the evening, orange at sunset, pink at dusk.
 // Sunrise and
 // sunset are worked out on the clock from LATITUDE / LONGITUDE in secrets.h.
@@ -51,6 +51,7 @@
 #define CLOCK_COLOR_B   40
 
 // Colour of the small seconds digits: Dracula's off-white foreground, #F8F8F2.
+// In a dark room (below DARKEN_BRIGHTNESS) they fade into the clock colour.
 #define SECONDS_COLOR_R  248
 #define SECONDS_COLOR_G  248
 #define SECONDS_COLOR_B  242

@@ -134,16 +134,21 @@ static int countColor(const cf::Frame& f, cf::RGB color) {
   return n;
 }
 
-// Lit columns in the battery fill's middle row.
-static int fillColumns(const cf::Frame& f) {
+// How far the battery fill reaches: its rightmost column in the top fill row,
+// which no percentage digit touches. Cut-out glyph pixels drawn on the empty
+// part (outline colour or bolt yellow) are not fill.
+static int fillColumns(const cf::Frame& f, const cf::State& s) {
+  const cf::RGB boltYellow{255, 220, 0};
   int columns = 0;
-  for (int x = 1; x <= 13; ++x)
-    if (f.px[3][x].r || f.px[3][x].g || f.px[3][x].b) ++columns;
+  for (int x = 1; x <= 29; ++x) {
+    const cf::RGB& c = f.px[1][x];
+    if (!dark(c) && !(c == s.color) && !(c == boltYellow)) columns = x;
+  }
   return columns;
 }
 
 void test_battery_page() {
-  const cf::RGB green{0, 200, 0}, red{255, 0, 0};
+  const cf::RGB green{0, 200, 0}, red{255, 0, 0}, yellow{255, 220, 0};
   cf::Frame f;
   cf::State s = base();
   s.page = cf::Page::Battery;
@@ -151,45 +156,52 @@ void test_battery_page() {
   s.batteryPercent = 100;
   cf::render(s, f);
   print(f, "Battery 100%");
-  TEST_ASSERT_EQUAL(13, fillColumns(f));
-  TEST_ASSERT_TRUE(f.px[3][1] == red);     // empty end is red...
-  TEST_ASSERT_TRUE(f.px[3][13] == green);  // ...full end is green
-  TEST_ASSERT_TRUE(f.px[1][7].r > 200 && f.px[1][7].g > 100);  // amber in the middle
-  TEST_ASSERT_TRUE(f.px[6][7] == f.px[1][7]);                  // fill is six rows tall
+  TEST_ASSERT_EQUAL(29, fillColumns(f, s));
+  TEST_ASSERT_TRUE(f.px[1][1] == red);     // empty end is red...
+  TEST_ASSERT_TRUE(f.px[1][29] == green);  // ...full end is green
+  TEST_ASSERT_TRUE(f.px[1][15].r > 200 && f.px[1][15].g > 100);  // amber in the middle
+  TEST_ASSERT_TRUE(f.px[6][1] == f.px[1][1]);                    // fill is six rows tall
+  TEST_ASSERT_TRUE(f.px[3][31] == s.color);                      // terminal nub
+  // "100%" centred (x 8-22) and cut out of the fill.
+  TEST_ASSERT_TRUE(dark(f.px[2][9]));   // top of the "1"
+  TEST_ASSERT_FALSE(dark(f.px[2][8]));  // fill beside it
+  TEST_ASSERT_TRUE(dark(f.px[2][22]));  // the "%"
 
   s.batteryPercent = 87;
   cf::render(s, f);
   print(f, "Battery 87%");
-  TEST_ASSERT_EQUAL(11, fillColumns(f));
+  TEST_ASSERT_EQUAL(25, fillColumns(f, s));
 
   s.batteryPercent = 35;
   cf::render(s, f);
   print(f, "Battery 35%");
-  TEST_ASSERT_EQUAL(5, fillColumns(f));
-  TEST_ASSERT_EQUAL(0, f.px[3][5].b);
-  TEST_ASSERT_TRUE(f.px[3][5].g < 120);  // the tip is still on the red side
+  TEST_ASSERT_EQUAL(10, fillColumns(f, s));
+  TEST_ASSERT_EQUAL(0, f.px[1][10].b);
+  TEST_ASSERT_TRUE(f.px[1][10].g < 120);  // the tip is still on the red side
+  TEST_ASSERT_TRUE(f.px[2][20] == s.color);  // "%" over the empty part is lit
 
   s.batteryPercent = 4;
   s.animationMs = 600;  // peak of the low-battery pulse
   cf::render(s, f);
   print(f, "Battery 4% (one column, pulsing)");
-  TEST_ASSERT_EQUAL(1, fillColumns(f));
-  TEST_ASSERT_TRUE(f.px[3][1] == red);
+  TEST_ASSERT_EQUAL(1, fillColumns(f, s));
+  TEST_ASSERT_TRUE(f.px[1][1] == red);
   s.animationMs = 0;  // bottom of the pulse: dimmer but still lit
   cf::render(s, f);
-  TEST_ASSERT_TRUE(f.px[3][1].r > 0 && f.px[3][1].r < 255);
+  TEST_ASSERT_TRUE(f.px[1][1].r > 0 && f.px[1][1].r < 255);
   s.animationMs = 2000;
 
   s.batteryPercent = 0;
   cf::render(s, f);
   print(f, "Battery 0%");
-  TEST_ASSERT_EQUAL(0, fillColumns(f));
+  TEST_ASSERT_EQUAL(0, fillColumns(f, s));
+  TEST_ASSERT_TRUE(f.px[2][12] == s.color);  // "0%" centred at x 12-18
 
   // The shine brightens a column as it passes.
   s.batteryPercent = 100;
-  s.animationMs = 4600;  // shine centred on fill column 4
+  s.animationMs = 4600;  // shine centred on fill column 11 (x 12)
   cf::render(s, f);
-  TEST_ASSERT_TRUE(f.px[3][5].b > 100);
+  TEST_ASSERT_TRUE(f.px[1][12].b > 100);
 
   // The stale dot still shows on this page.
   s.status = cf::Status::Stale;
@@ -203,21 +215,23 @@ void test_battery_page() {
   s.animationMs = 0;
   cf::render(s, f);
   print(f, "Battery charging (fill just starting)");
-  TEST_ASSERT_EQUAL(1, fillColumns(f));
-  TEST_ASSERT_TRUE(f.px[3][23] == (cf::RGB{255, 220, 0}));  // middle of the bolt
-  TEST_ASSERT_TRUE(f.px[2][17] == (cf::RGB{0, 0, 0}));      // no percentage digits
+  TEST_ASSERT_EQUAL(1, fillColumns(f, s));
+  TEST_ASSERT_TRUE(f.px[4][13] == yellow);  // middle of the bolt, over the empty part
+  TEST_ASSERT_TRUE(dark(f.px[2][9]));       // no percentage digits
   s.animationMs = 1000;
   cf::render(s, f);
   print(f, "Battery charging (half way)");
-  TEST_ASSERT_EQUAL(7, fillColumns(f));
+  TEST_ASSERT_EQUAL(15, fillColumns(f, s));
   s.animationMs = 2300;  // holding full before starting again
   cf::render(s, f);
-  TEST_ASSERT_EQUAL(13, fillColumns(f));
-  TEST_ASSERT_TRUE(f.px[3][13] == green);
+  print(f, "Battery charging (full)");
+  TEST_ASSERT_EQUAL(29, fillColumns(f, s));
+  TEST_ASSERT_TRUE(f.px[1][29] == green);
+  TEST_ASSERT_TRUE(dark(f.px[4][13]));  // bolt cut out of the full fill
   s.calm = true;  // calm: sits full
   s.animationMs = 0;
   cf::render(s, f);
-  TEST_ASSERT_EQUAL(13, fillColumns(f));
+  TEST_ASSERT_EQUAL(29, fillColumns(f, s));
   s.calm = false;
   s.batteryCharging = false;
 
@@ -229,37 +243,102 @@ void test_battery_page() {
   TEST_ASSERT_EQUAL(0, cf::batteryPercentFromRaw(600, 665, 665));  // bad calibration
 }
 
+static bool rainGreen(const cf::RGB& c) { return c.g > c.r && c.g > c.b; }
+
+static int rainCount(const cf::Frame& f) {
+  int n = 0;
+  for (int y = 0; y < cf::H; ++y)
+    for (int x = 0; x < cf::W; ++x)
+      if (rainGreen(f.px[y][x])) ++n;
+  return n;
+}
+
 void test_wifi_page() {
-  const cf::RGB green{0, 200, 0}, red{255, 0, 0};
-  cf::Frame f;
+  const cf::RGB red{255, 0, 0};
+  cf::Frame f, later;
   cf::State s = base();
   s.page = cf::Page::Wifi;
+  s.wifiIp[0] = 192;
+  s.wifiIp[1] = 168;
+  s.wifiIp[2] = 1;
+  s.wifiIp[3] = 123;
 
+  // Connected: rain plus the IP. "192.168.1.123" is 46 columns wide and
+  // scrolls in from the right at one column per 180 ms.
   s.wifiConnected = true;
   s.wifiRssi = -52;
+  s.animationMs = 180 * 32;  // the address starts at x 0
   cf::render(s, f);
-  print(f, "Wi-Fi connected, -52 dBm (4 bars)");
-  TEST_ASSERT_TRUE(countColor(f, green) > 0);
-  TEST_ASSERT_EQUAL(0, countColor(f, red));
-  TEST_ASSERT_TRUE(f.px[1][8] == s.color);  // top of the tallest bar is lit
+  print(f, "Wi-Fi connected, 192.168.1.123 starting at x 0, heavy rain");
+  // "1" is 010 / 110 / 010 / 010 / 111 at x 0-2, rows 2-6.
+  TEST_ASSERT_TRUE(f.px[2][1] == s.color);
+  TEST_ASSERT_TRUE(f.px[3][0] == s.color);
+  TEST_ASSERT_TRUE(f.px[2][0].g <= 51);  // around the text the rain is dimmed to a fifth
+  TEST_ASSERT_TRUE(f.px[1][1].g <= 51);
+  s.animationMs += 180 * 4;  // four columns later the "1" has gone and the "9" is at x 0
+  cf::render(s, later);
+  print(later, "Wi-Fi connected, 720 ms later");
+  for (int x = 0; x < 3; ++x) TEST_ASSERT_TRUE(later.px[2][x] == s.color);  // top of the "9"
 
-  s.wifiRssi = -71;
+  // Rain gets heavier with a stronger signal; sum over many frames to smooth it out.
+  int heavy = 0, light = 0;
+  for (uint32_t ms = 0; ms < 20000; ms += 250) {
+    s.animationMs = ms;
+    s.wifiRssi = -52;
+    cf::render(s, f);
+    heavy += rainCount(f);
+    s.wifiRssi = -90;
+    cf::render(s, f);
+    light += rainCount(f);
+  }
+  TEST_ASSERT_TRUE(heavy > light * 2);
+  TEST_ASSERT_TRUE(light > 0);
+  s.wifiRssi = -52;
+
+  // Calm: the rain stands still, but the address still scrolls so it can be read.
+  s.calm = true;
+  s.animationMs = 1000;
   cf::render(s, f);
-  print(f, "Wi-Fi connected, -71 dBm (2 bars)");
-  TEST_ASSERT_FALSE(f.px[1][8] == s.color);
-  TEST_ASSERT_TRUE(f.px[5][4] == s.color);
+  s.animationMs = 1700;
+  cf::render(s, later);
+  // Row 0 is clear of the text and its halo, so any change there would be rain moving.
+  int rainMoved = 0, rainOnTopRow = 0, textMoved = 0;
+  for (int x = 0; x < cf::W - 1; ++x) {
+    if (!(f.px[0][x] == later.px[0][x])) ++rainMoved;
+    if (rainGreen(f.px[0][x])) ++rainOnTopRow;
+  }
+  for (int y = 0; y < cf::H; ++y)
+    for (int x = 0; x < cf::W; ++x)
+      if ((f.px[y][x] == s.color) != (later.px[y][x] == s.color)) ++textMoved;
+  TEST_ASSERT_EQUAL(0, rainMoved);
+  TEST_ASSERT_TRUE(rainOnTopRow > 0);
+  TEST_ASSERT_TRUE(textMoved > 0);
+  s.calm = false;
 
-  s.wifiRssi = -8;
-  cf::render(s, f);
-  print(f, "Wi-Fi connected, -8 dBm (single digit)");
-
+  // Not connected: static behind a centred red "OFFLINE" (x 2-28).
   s.wifiConnected = false;
-  s.wifiRssi = 0;
+  s.animationMs = 5000;
   cf::render(s, f);
   print(f, "Wi-Fi not connected");
-  TEST_ASSERT_EQUAL(9, countColor(f, red));
-  TEST_ASSERT_EQUAL(0, countColor(f, green));
-  TEST_ASSERT_FALSE(f.px[5][2] == s.color);  // every bar dim
+  TEST_ASSERT_TRUE(f.px[2][3] == red);  // top of the "O"
+  TEST_ASSERT_TRUE(f.px[2][2].r <= 28);  // static beside it dimmed to a fifth
+  TEST_ASSERT_TRUE(f.px[6][28] == red); // bottom-right of the "E"
+  TEST_ASSERT_EQUAL(0, rainCount(f));
+  int grey = 0;
+  for (int y = 0; y < cf::H; ++y)
+    for (int x = 0; x < cf::W; ++x)
+      if (!dark(f.px[y][x]) && f.px[y][x].r == f.px[y][x].g && f.px[y][x].g == f.px[y][x].b) ++grey;
+  TEST_ASSERT_TRUE(grey > 10);
+  s.animationMs = 5090;  // next static frame
+  cf::render(s, later);
+  int changed = 0;
+  for (int y = 0; y < cf::H; ++y)
+    for (int x = 0; x < cf::W; ++x)
+      if (!(f.px[y][x] == later.px[y][x])) ++changed;
+  TEST_ASSERT_TRUE(changed > 10);
+  s.calm = true;  // calm: no static
+  cf::render(s, f);
+  TEST_ASSERT_EQUAL(0, litCount(f) - countColor(f, red));
 
   TEST_ASSERT_EQUAL(4, cf::signalBarsFromRssi(-40));
   TEST_ASSERT_EQUAL(4, cf::signalBarsFromRssi(-55));
@@ -369,10 +448,14 @@ static cf::RGB timeOfDay(int hour, int minute) {
 }
 
 void test_time_of_day_color() {
-  // Dracula theme: purple night, pink twilight, orange at the horizon, cyan midday.
-  const cf::RGB purple{194, 151, 255}, pink{255, 121, 198}, orange{255, 184, 108}, cyan{140, 235, 255};
-  TEST_ASSERT_TRUE(timeOfDay(2, 0) == purple);
-  TEST_ASSERT_TRUE(timeOfDay(23, 30) == purple);
+  // Dracula theme: red night, pink twilight, orange at the horizon, cyan midday.
+  const cf::RGB red{255, 85, 85}, pink{255, 121, 198}, orange{255, 184, 108}, cyan{140, 235, 255};
+  TEST_ASSERT_TRUE(timeOfDay(2, 0) == red);
+  TEST_ASSERT_TRUE(timeOfDay(23, 30) == red);
+  // At the darkest setting the night colour is left with only its red channel.
+  const cf::RGB deepNight = cf::darken(red, 1000);
+  TEST_ASSERT_EQUAL(255, deepNight.r);
+  TEST_ASSERT_TRUE(deepNight.g < 5 && deepNight.b < 5);
   TEST_ASSERT_TRUE(timeOfDay(5, 7) == pink);   // 45 minutes before sunrise
   TEST_ASSERT_TRUE(timeOfDay(5, 52) == orange);
   TEST_ASSERT_TRUE(timeOfDay(13, 26) == cyan);  // halfway between sunrise and sunset
@@ -496,6 +579,18 @@ void test_darken() {
 
   cf::Frame f;
   cf::State s = base();
+  // Full dark: the seconds take the clock colour, so a red night clock is all red.
+  s.color = {255, 85, 85};
+  s.darkness = 1000;
+  cf::render(s, f);
+  print(f, "Full dark, red night colour");
+  const cf::RGB deepRed = cf::darken(s.color, 1000);
+  TEST_ASSERT_TRUE(f.px[3][23] == deepRed);  // top-left of the seconds' tens digit
+  s.darkness = 0;
+  cf::render(s, f);
+  TEST_ASSERT_TRUE(f.px[3][23] == s.secondsColor);  // bright room: off-white as before
+
+  s = base();
   s.status = cf::Status::RtcOnly;
   s.darkness = 1000;
   cf::render(s, f);

@@ -1,6 +1,7 @@
 #include "clockface.h"
 
 #include <math.h>
+#include <stdio.h>
 
 namespace cf {
 
@@ -39,12 +40,19 @@ const uint8_t kSmallDash[5] = {0, 0, 0b111, 0, 0};
 
 const uint8_t kSmallPercent[5] = {0b101, 0b001, 0b010, 0b100, 0b101};
 
-// 5x8 lightning bolt for the charging screen, bit 4 = leftmost column.
-const uint8_t kBolt[8] = {0b00011, 0b00110, 0b01100, 0b11111, 0b00110, 0b01100, 0b11000, 0b10000};
+// 5x6 lightning bolt for the charging screen, bit 4 = leftmost column; it fits
+// inside the battery outline.
+const uint8_t kBolt[6] = {0b00011, 0b00110, 0b01111, 0b11110, 0b01100, 0b11000};
 
-// 5x5 icons for the Wi-Fi page, bit 4 = leftmost column.
-const uint8_t kCheckMark[5] = {0b00000, 0b00001, 0b00010, 0b10100, 0b01000};
-const uint8_t kCross[5] = {0b10001, 0b01010, 0b00100, 0b01010, 0b10001};
+// 3x5 letters for the Wi-Fi page's "OFFLINE", bit 2 = leftmost column.
+const uint8_t kLetterE[5] = {0b111, 0b100, 0b110, 0b100, 0b111};
+const uint8_t kLetterF[5] = {0b111, 0b100, 0b110, 0b100, 0b100};
+const uint8_t kLetterI[5] = {0b111, 0b010, 0b010, 0b010, 0b111};
+const uint8_t kLetterL[5] = {0b100, 0b100, 0b100, 0b100, 0b111};
+const uint8_t kLetterN[5] = {0b101, 0b111, 0b111, 0b111, 0b101};
+const uint8_t kLetterO[5] = {0b010, 0b101, 0b101, 0b101, 0b010};
+// 1x5 full stop for IP addresses.
+const uint8_t kFullStop[5] = {0, 0, 0, 0, 1};
 
 const RGB kAmber = {255, 120, 0};
 const RGB kRed = {255, 0, 0};
@@ -176,11 +184,15 @@ void renderClock(const State& s, Frame& f) {
   const int secondsY = 3;
   RGB colorByRow[H], secondsByRow[H];
   shadeRows(s.color, 0, H - 1, colorByRow);
-  for (RGB& c : secondsByRow) c = s.secondsColor;
+  // As the room darkens the seconds fade into the clock colour, so in full dark
+  // they light no more LED channels than the digits.
+  const int darkness = s.darkness < 0 ? 0 : (s.darkness > 1000 ? 1000 : s.darkness);
+  const RGB secondsColor = blend(s.secondsColor, s.color, darkness, 1000);
+  for (RGB& c : secondsByRow) c = secondsColor;
 
   if (!s.valid) {
     for (int i = 0; i < 4; ++i) glyph(f, kTallDash, 4, 8, xs[i], 0, s.color);
-    for (int i = 0; i < 2; ++i) glyph(f, kSmallDash, 3, 5, secondsXs[i], secondsY, s.secondsColor);
+    for (int i = 0; i < 2; ++i) glyph(f, kSmallDash, 3, 5, secondsXs[i], secondsY, secondsColor);
     return;
   }
 
@@ -212,38 +224,60 @@ RGB batteryFillColor(int column, int fillWidth) {
   return position < 500 ? blend(kRed, kAmber, position, 500) : blend(kAmber, kGreen, position - 500, 500);
 }
 
+// The battery fills the whole display: outline x=0..30, rows 0..7, with the
+// terminal nub on x=31 (rows 2-5, clear of the corner dot). The fill runs inside.
+constexpr int kBodyRight = W - 2;
+constexpr int kFillLeft = 1;
+constexpr int kFillWidth = kBodyRight - 1;  // 29 columns inside the outline
+constexpr int kFillTop = 1;
+constexpr int kFillBottom = H - 2;
+
+void batteryOutline(const State& s, Frame& f) {
+  for (int x = 0; x <= kBodyRight; ++x) {
+    f.set(x, 0, s.color);
+    f.set(x, H - 1, s.color);
+  }
+  for (int y = 0; y < H; ++y) {
+    f.set(0, y, s.color);
+    f.set(kBodyRight, y, s.color);
+  }
+  for (int y = 2; y <= 5; ++y) f.set(kBodyRight + 1, y, s.color);
+}
+
+// Draws a glyph over the fill as a cut-out: its pixels are switched off where
+// the fill is lit and drawn in colour c where the battery is empty, so it reads
+// on both.
+void cutOutGlyph(Frame& f, const uint8_t* rows, int w, int h, int x0, int y0, RGB c) {
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      if (!(rows[y] & (1 << (w - 1 - x)))) continue;
+      const RGB under = f.px[y0 + y][x0 + x];
+      f.set(x0 + x, y0 + y, (under.r || under.g || under.b) ? RGB{0, 0, 0} : c);
+    }
+}
+
 // Charging: the fill keeps growing from empty to full (or sits full when calm),
 // with a lightning bolt in place of the percentage, which reads falsely high on
 // charge.
-void renderCharging(const State& s, Frame& f, int bodyLeft, int bodyTop, int bodyBottom, int fillWidth) {
-  int fillColumns = fillWidth;
+void renderCharging(const State& s, Frame& f) {
+  int fillColumns = kFillWidth;
   if (!s.calm) {
     const uint32_t phase = s.animationMs % (kChargeFillMs + kChargeHoldMs);
-    if (phase < kChargeFillMs) fillColumns = 1 + static_cast<int>(phase * fillWidth / kChargeFillMs);
+    if (phase < kChargeFillMs) fillColumns = 1 + static_cast<int>(phase * kFillWidth / kChargeFillMs);
   }
   for (int column = 0; column < fillColumns; ++column) {
-    const RGB color = batteryFillColor(column, fillWidth);
-    for (int y = bodyTop + 1; y < bodyBottom; ++y) f.set(bodyLeft + 1 + column, y, color);
+    const RGB color = batteryFillColor(column, kFillWidth);
+    for (int y = kFillTop; y <= kFillBottom; ++y) f.set(kFillLeft + column, y, color);
   }
-  glyph(f, kBolt, 5, 8, 21, 0, kBoltYellow);
+  cutOutGlyph(f, kBolt, 5, 6, kFillLeft + (kFillWidth - 5) / 2, kFillTop, kBoltYellow);
 }
 
-// A full-height battery on the left with a red-to-green fill, percentage on the right.
+// A battery filling the whole display, with a red-to-green fill and the
+// percentage centred on it.
 void renderBattery(const State& s, Frame& f) {
-  const int bodyLeft = 0, bodyRight = 14, bodyTop = 0, bodyBottom = 7;
-  for (int x = bodyLeft; x <= bodyRight; ++x) {
-    f.set(x, bodyTop, s.color);
-    f.set(x, bodyBottom, s.color);
-  }
-  for (int y = bodyTop; y <= bodyBottom; ++y) {
-    f.set(bodyLeft, y, s.color);
-    f.set(bodyRight, y, s.color);
-  }
-  for (int y = 2; y <= 5; ++y) f.set(bodyRight + 1, y, s.color);  // the terminal nub
-  const int fillWidth = bodyRight - bodyLeft - 1;  // 13 columns inside the outline
-
+  batteryOutline(s, f);
   if (s.batteryCharging) {
-    renderCharging(s, f, bodyLeft, bodyTop, bodyBottom, fillWidth);
+    renderCharging(s, f);
     return;
   }
 
@@ -253,7 +287,7 @@ void renderBattery(const State& s, Frame& f) {
 
   // Fill: any charge at all lights at least one column. Each column takes its
   // colour from where it sits, so a fuller battery reaches further into green.
-  int fillColumns = (percent * fillWidth + 50) / 100;
+  int fillColumns = (percent * kFillWidth + 50) / 100;
   if (percent > 0 && fillColumns == 0) fillColumns = 1;
 
   // A low battery pulses gently. Neither this nor the shine runs when calm.
@@ -261,60 +295,157 @@ void renderBattery(const State& s, Frame& f) {
   // Shine: a soft white band sweeping left to right, then a pause.
   const uint32_t shinePhase = s.animationMs % kShinePeriodMs;
   const int shineColumn = (shinePhase < kShineSweepMs && !s.calm)
-                              ? static_cast<int>(shinePhase * (fillWidth + 4) / kShineSweepMs) - 2
+                              ? static_cast<int>(shinePhase * (kFillWidth + 4) / kShineSweepMs) - 2
                               : -100;
   const RGB white = {255, 255, 255};
 
   for (int column = 0; column < fillColumns; ++column) {
-    RGB color = batteryFillColor(column, fillWidth);
+    RGB color = batteryFillColor(column, kFillWidth);
     const int distance = column > shineColumn ? column - shineColumn : shineColumn - column;
     if (distance == 0) color = blend(color, white, 1, 2);
     else if (distance == 1) color = blend(color, white, 1, 5);
     color = scale(color, pulse, 1000);
-    for (int y = bodyTop + 1; y < bodyBottom; ++y) f.set(bodyLeft + 1 + column, y, color);
+    for (int y = kFillTop; y <= kFillBottom; ++y) f.set(kFillLeft + column, y, color);
   }
 
-  // "87%" in 3x5, right-aligned to the edge, clear of the corner dot's row.
+  // "87%" in 3x5, centred on the fill.
   const int textY = 2;
-  RGB colorByRow[H];
-  shadeRows(s.color, textY, textY + 4, colorByRow);
   const int digitCount = percent >= 100 ? 3 : (percent >= 10 ? 2 : 1);
-  int x = W - (digitCount * 4 + 3);
+  const int textWidth = (digitCount + 1) * 4 - 1;
+  int x = kFillLeft + (kFillWidth - textWidth) / 2;
   const int divisors[3] = {100, 10, 1};
   for (int i = 3 - digitCount; i < 3; ++i) {
-    glyphShaded(f, kSmall[(percent / divisors[i]) % 10], 3, 5, x, textY, colorByRow, textY, textY + 4);
+    cutOutGlyph(f, kSmall[(percent / divisors[i]) % 10], 3, 5, x, textY, s.color);
     x += 4;
   }
-  glyphShaded(f, kSmallPercent, 3, 5, x, textY, colorByRow, textY, textY + 4);
+  cutOutGlyph(f, kSmallPercent, 3, 5, x, textY, s.color);
 }
 
-// Signal bars, a green tick or red cross, and the signal strength in dBm.
-void renderWifi(const State& s, Frame& f) {
-  const int litBars = s.wifiConnected ? signalBarsFromRssi(s.wifiRssi) : 0;
-  const RGB dim = scale(s.color, 1, 6);
-  for (int bar = 0; bar < 4; ++bar) {
-    const int height = bar + 2;
-    for (int y = 6 - height; y <= 5; ++y) f.set(2 + bar * 2, y, bar < litBars ? s.color : dim);
-  }
+// A well-mixed 32-bit hash, for effects that look random but are worked out
+// from the time alone, so the renderer keeps no state.
+uint32_t mix(uint32_t value) {
+  value ^= value >> 16;
+  value *= 0x7feb352dU;
+  value ^= value >> 15;
+  value *= 0x846ca68bU;
+  value ^= value >> 16;
+  return value;
+}
 
+// The 3x5 glyph for a text character, and its width; nullptr for anything
+// unknown, which is drawn as a space.
+const uint8_t* textGlyph(char character, int& width) {
+  width = 3;
+  if (character >= '0' && character <= '9') return kSmall[character - '0'];
+  switch (character) {
+    case '.': width = 1; return kFullStop;
+    case 'E': return kLetterE;
+    case 'F': return kLetterF;
+    case 'I': return kLetterI;
+    case 'L': return kLetterL;
+    case 'N': return kLetterN;
+    case 'O': return kLetterO;
+    default: return nullptr;
+  }
+}
+
+// Width in pixels of text drawn with drawText(), one blank column between characters.
+int textWidth(const char* text) {
+  int width = -1;
+  for (const char* character = text; *character; ++character) {
+    int glyphWidth;
+    textGlyph(*character, glyphWidth);
+    width += glyphWidth + 1;
+  }
+  return width < 0 ? 0 : width;
+}
+
+// Draws 3x5 text over a busy background, dimming what is behind it and one
+// pixel around it to a fifth so the text stands out but the background still shows.
+void drawText(Frame& f, const char* text, int x0, int y0, RGB color) {
+  bool halo[H][W] = {};
+  for (int pass = 0; pass < 2; ++pass) {
+    int x = x0;
+    for (const char* character = text; *character; ++character) {
+      int glyphWidth;
+      const uint8_t* rows = textGlyph(*character, glyphWidth);
+      for (int y = 0; rows && y < 5; ++y)
+        for (int column = 0; column < glyphWidth; ++column) {
+          if (!(rows[y] & (1 << (glyphWidth - 1 - column)))) continue;
+          if (pass == 1) {
+            f.set(x + column, y0 + y, color);
+            continue;
+          }
+          for (int offsetY = -1; offsetY <= 1; ++offsetY)
+            for (int offsetX = -1; offsetX <= 1; ++offsetX) {
+              const int haloX = x + column + offsetX, haloY = y0 + y + offsetY;
+              if (haloX < 0 || haloX >= W || haloY < 0 || haloY >= H || halo[haloY][haloX]) continue;
+              halo[haloY][haloX] = true;
+              f.px[haloY][haloX] = scale(f.px[haloY][haloX], 1, 5);
+            }
+        }
+      x += glyphWidth + 1;
+    }
+  }
+}
+
+constexpr uint32_t kCalmRainMs = 10000;   // calm: the rain stands still at this moment
+constexpr int kRainTail = 4;              // rows of fading trail behind each drop
+constexpr uint32_t kScrollMsPerPixel = 180;
+constexpr int kScrollGap = 10;            // blank columns between repeats of the IP
+constexpr uint32_t kStaticFrameMs = 90;   // the static changes this often
+
+// Green code rain: each column has its own speed and timing, and each pass of a
+// column rains or not at random. More signal bars, more rain.
+void matrixRain(const State& s, Frame& f, int bars) {
+  const RGB head = {200, 255, 200};
+  const RGB trail = {0, 220, 60};
+  const uint32_t ms = s.calm ? kCalmRainMs : s.animationMs;
+  for (int x = 0; x < W; ++x) {
+    const uint32_t seed = mix(static_cast<uint32_t>(x) * 7919U + 17U);
+    const uint32_t msPerRow = 70 + seed % 60;
+    const int cycleRows = H + kRainTail + 2 + static_cast<int>((seed >> 8) % 10);
+    const uint32_t step = ms / msPerRow + (seed >> 16);
+    if (mix(seed ^ (step / cycleRows)) % 5 >= static_cast<uint32_t>(bars)) continue;
+    const int headY = static_cast<int>(step % cycleRows);
+    for (int i = 0; i <= kRainTail; ++i)
+      f.set(x, headY - i, i == 0 ? head : scale(trail, kRainTail + 1 - i, kRainTail + 1));
+  }
+}
+
+// Grey TV static: about a third of the pixels lit at random shades, changing
+// every kStaticFrameMs. Calm: blank.
+void tvStatic(const State& s, Frame& f) {
+  if (s.calm) return;
+  const uint32_t frameNumber = s.animationMs / kStaticFrameMs;
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const uint32_t noise = mix(frameNumber * 1031U + static_cast<uint32_t>(y * W + x) * 2654435761U);
+      if (noise % 100 >= 35) continue;
+      const uint8_t level = static_cast<uint8_t>(30 + (noise >> 8) % 110);
+      f.set(x, y, {level, level, level});
+    }
+}
+
+// Connected: matrix rain, heavier with a stronger signal, with the IP address
+// scrolling across it. Not connected: TV static behind a red "OFFLINE".
+void renderWifi(const State& s, Frame& f) {
+  const int textY = 2;
   if (!s.wifiConnected) {
-    glyph(f, kCross, 5, 5, 12, 1, kRed);
+    tvStatic(s, f);
+    drawText(f, "OFFLINE", (W - textWidth("OFFLINE")) / 2, textY, kRed);
     return;
   }
-  glyph(f, kCheckMark, 5, 5, 12, 1, kGreen);
 
-  // "-67" in 3x5, right-aligned so the last column is x=29.
-  int strength = s.wifiRssi < 0 ? -s.wifiRssi : 0;
-  if (strength > 99) strength = 99;
-  const int digitCount = strength >= 10 ? 2 : 1;
-  int x = 30 - (digitCount + 1) * 4 + 1;
-  glyph(f, kSmallDash, 3, 5, x, 1, s.color);
-  x += 4;
-  if (digitCount == 2) {
-    glyph(f, kSmall[strength / 10], 3, 5, x, 1, s.color);
-    x += 4;
-  }
-  glyph(f, kSmall[strength % 10], 3, 5, x, 1, s.color);
+  matrixRain(s, f, signalBarsFromRssi(s.wifiRssi));
+  char address[16];
+  snprintf(address, sizeof(address), "%u.%u.%u.%u", s.wifiIp[0], s.wifiIp[1], s.wifiIp[2], s.wifiIp[3]);
+  // The address enters from the right and repeats after a short gap; drawing
+  // it twice keeps the loop seamless.
+  const int cycle = textWidth(address) + kScrollGap;
+  const int offset = static_cast<int>((s.animationMs / kScrollMsPerPixel) % cycle);
+  drawText(f, address, W - offset, textY, s.color);
+  drawText(f, address, W - offset - cycle, textY, s.color);
 }
 
 }  // namespace
@@ -322,7 +453,7 @@ void renderWifi(const State& s, Frame& f) {
 RGB timeOfDayColor(int minuteOfDay, int sunriseMinute, int sunsetMinute) {
   // Dracula theme accents, each scaled so its strongest channel is 255: the
   // light sensor sets brightness, so these only need to carry the hue.
-  const RGB night = {194, 151, 255};     // purple #BD93F9
+  const RGB night = {255, 85, 85};       // red    #FF5555
   const RGB twilight = {255, 121, 198};  // pink   #FF79C6
   const RGB horizon = {255, 184, 108};   // orange #FFB86C, at sunrise and sunset
   const RGB golden = {246, 255, 143};    // yellow #F1FA8C
@@ -388,8 +519,10 @@ void render(const State& s, Frame& f) {
   f.clear();
   if (s.page == Page::Battery)
     renderBattery(s, f);
-  else if (s.page == Page::Wifi)
+  else if (s.page == Page::Wifi) {
     renderWifi(s, f);
+    f.set(W - 1, 0, {0, 0, 0});  // the rain and static would cover the corner dot
+  }
   else
     renderClock(s, f);
 

@@ -432,6 +432,10 @@ void drawClock() {
   s.batteryCharging = batteryCharging;
   s.wifiConnected = WiFi.status() == WL_CONNECTED;
   s.wifiRssi = s.wifiConnected ? WiFi.RSSI() : 0;
+  if (s.wifiConnected) {
+    const IPAddress address = WiFi.localIP();
+    for (int i = 0; i < 4; ++i) s.wifiIp[i] = address[i];
+  }
   s.color = {CLOCK_COLOR_R, CLOCK_COLOR_G, CLOCK_COLOR_B};
   s.secondsColor = {SECONDS_COLOR_R, SECONDS_COLOR_G, SECONDS_COLOR_B};
   s.animationMs = millis();

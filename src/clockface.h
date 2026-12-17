@@ -45,6 +45,7 @@ struct State {
   bool batteryCharging; // battery page shows a charging screen instead of the percentage
   bool wifiConnected;   // Wi-Fi page
   int wifiRssi;         // dBm (negative), Wi-Fi page, only used when connected
+  uint8_t wifiIp[4];    // Wi-Fi page, only used when connected
   uint32_t animationMs; // free-running milliseconds since boot, for effects not tied to the time
   bool calm;            // display is dim: no rolling digits, breathing colon, shine or pulse
   int darkness;         // 0-1000, how far to deepen the colours as the display dims (see darken())
@@ -53,7 +54,7 @@ struct State {
 void render(const State& s, Frame& f);
 
 // Clock colour for a moment of the day, following the sun, in Dracula theme
-// colours: purple night, pink dawn, orange sunrise, yellow morning, cyan midday,
+// colours: red night, pink dawn, orange sunrise, yellow morning, cyan midday,
 // yellow evening, orange sunset, pink dusk. All three arguments are minutes after
 // local midnight.
 RGB timeOfDayColor(int minuteOfDay, int sunriseMinute, int sunsetMinute);
