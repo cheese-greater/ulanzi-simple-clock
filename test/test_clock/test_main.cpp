@@ -196,6 +196,31 @@ void test_battery_page() {
   cf::render(s, f);
   TEST_ASSERT_TRUE(f.px[0][31] == red);
 
+  // Charging: a bolt instead of the percentage, and a fill that keeps growing.
+  s.status = cf::Status::Ok;
+  s.batteryCharging = true;
+  s.batteryPercent = 100;
+  s.animationMs = 0;
+  cf::render(s, f);
+  print(f, "Battery charging (fill just starting)");
+  TEST_ASSERT_EQUAL(1, fillColumns(f));
+  TEST_ASSERT_TRUE(f.px[3][23] == (cf::RGB{255, 220, 0}));  // middle of the bolt
+  TEST_ASSERT_TRUE(f.px[2][17] == (cf::RGB{0, 0, 0}));      // no percentage digits
+  s.animationMs = 1000;
+  cf::render(s, f);
+  print(f, "Battery charging (half way)");
+  TEST_ASSERT_EQUAL(7, fillColumns(f));
+  s.animationMs = 2300;  // holding full before starting again
+  cf::render(s, f);
+  TEST_ASSERT_EQUAL(13, fillColumns(f));
+  TEST_ASSERT_TRUE(f.px[3][13] == green);
+  s.calm = true;  // calm: sits full
+  s.animationMs = 0;
+  cf::render(s, f);
+  TEST_ASSERT_EQUAL(13, fillColumns(f));
+  s.calm = false;
+  s.batteryCharging = false;
+
   TEST_ASSERT_EQUAL(0, cf::batteryPercentFromRaw(400, 475, 665));
   TEST_ASSERT_EQUAL(0, cf::batteryPercentFromRaw(475, 475, 665));
   TEST_ASSERT_EQUAL(50, cf::batteryPercentFromRaw(570, 475, 665));
@@ -454,6 +479,29 @@ void test_ntp() {
   TEST_ASSERT_EQUAL(ntp::Result::TooShort, ntp::parseReply(r, 40, token, sec, us));
 }
 
+// Dimming deepens colours: the strongest channel stays, weaker ones fade
+// faster, and the corner dot keeps its own colour so amber never reads as red.
+void test_darken() {
+  const cf::RGB purple{194, 151, 255}, white{248, 248, 248}, black{0, 0, 0};
+  TEST_ASSERT_TRUE(cf::darken(purple, 0) == purple);
+  TEST_ASSERT_TRUE(cf::darken(white, 1000) == white);
+  TEST_ASSERT_TRUE(cf::darken(black, 1000) == black);
+
+  const cf::RGB half = cf::darken(purple, 500), deep = cf::darken(purple, 1000);
+  TEST_ASSERT_EQUAL(255, deep.b);
+  TEST_ASSERT_TRUE(deep.r < half.r && half.r < purple.r);
+  TEST_ASSERT_TRUE(deep.g < half.g && half.g < purple.g);
+  TEST_ASSERT_TRUE(deep.g * 1000 / purple.g < deep.r * 1000 / purple.r);  // weaker channel fades faster
+  TEST_ASSERT_TRUE(cf::darken(purple, 5000) == deep);                      // clamped
+
+  cf::Frame f;
+  cf::State s = base();
+  s.status = cf::Status::RtcOnly;
+  s.darkness = 1000;
+  cf::render(s, f);
+  TEST_ASSERT_TRUE(f.px[0][31] == (cf::RGB{255, 120, 0}));
+}
+
 void setUp() {}
 void tearDown() {}
 
@@ -469,6 +517,7 @@ int main() {
   RUN_TEST(test_wifi_page);
   RUN_TEST(test_pages_leave_corner_free);
   RUN_TEST(test_led_index);
+  RUN_TEST(test_darken);
   RUN_TEST(test_ntp);
   return UNITY_END();
 }

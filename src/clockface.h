@@ -42,10 +42,12 @@ struct State {
   RGB secondsColor;   // the small seconds digits
   Page page;            // default (zero) is the clock
   int batteryPercent;   // 0-100, battery page
+  bool batteryCharging; // battery page shows a charging screen instead of the percentage
   bool wifiConnected;   // Wi-Fi page
   int wifiRssi;         // dBm (negative), Wi-Fi page, only used when connected
   uint32_t animationMs; // free-running milliseconds since boot, for effects not tied to the time
   bool calm;            // display is dim: no rolling digits, breathing colon, shine or pulse
+  int darkness;         // 0-1000, how far to deepen the colours as the display dims (see darken())
 };
 
 void render(const State& s, Frame& f);
@@ -55,6 +57,11 @@ void render(const State& s, Frame& f);
 // yellow evening, orange sunset, pink dusk. All three arguments are minutes after
 // local midnight.
 RGB timeOfDayColor(int minuteOfDay, int sunriseMinute, int sunsetMinute);
+
+// A deeper version of c for a dim display: the strongest channel stays and the
+// weaker ones fall away, more so the weaker they are, so the colour keeps its hue
+// with fewer LED channels lit. darkness runs 0 (unchanged) to 1000 (deepest).
+RGB darken(RGB c, int darkness);
 
 // Battery charge from a raw ADC reading, linear between the two calibration
 // points and clamped to 0-100.

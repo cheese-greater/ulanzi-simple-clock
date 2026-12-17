@@ -6,12 +6,12 @@ A minimal clock firmware for the **Ulanzi TC001** (ESP32, 8×32 LEDs). It gets i
 
 | | |
 |---|---|
-| Clock | `HH:MM` in digits the full height of the display, with small seconds beside it in off-white. Digits roll in when they change and the colon breathes; when the display is dim (below `CALM_BRIGHTNESS`) digits just switch, the colon stays on, and the battery page's shine and pulse stop. The clock colour follows the sun in Dracula theme colours: purple at night, pink at dawn, orange at sunrise, yellow in the morning, cyan at midday, yellow in the evening, orange at sunset, pink at dusk. Sunrise and sunset are worked out on the clock from `LATITUDE` / `LONGITUDE`; set `USE_TIME_OF_DAY_COLOR 0` for a fixed colour |
+| Clock | `HH:MM` in digits the full height of the display, with small seconds beside it in off-white. Digits roll in when they change and the colon breathes; when the display is dim (below `CALM_BRIGHTNESS`) digits just switch, the colon stays on, and the battery page's shine and pulse stop. Below `DARKEN_BRIGHTNESS` the colours also deepen as the light falls (weaker colour channels fade out first) and drop to about half brightness at the dimmest setting. The clock colour follows the sun in Dracula theme colours: purple at night, pink at dawn, orange at sunrise, yellow in the morning, cyan at midday, yellow in the evening, orange at sunset, pink at dusk. Sunrise and sunset are worked out on the clock from `LATITUDE` / `LONGITUDE`; set `USE_TIME_OF_DAY_COLOR 0` for a fixed colour |
 | Left / Right (tap) | Previous / next page: clock, battery meter, Wi-Fi status |
 | Left / Right (hold) | Dimmer / brighter (manual); keeps stepping while held |
 | Middle button (tap) | On another page: back to the clock |
 | Middle button (hold 1.5 s) | Back to automatic brightness (light sensor) |
-| Battery page | Full-height battery outline with a fill that runs red to amber to green along its length, so a fuller battery reaches further into green; a shine sweeps across it every few seconds and it pulses below 20%. Then the percentage |
+| Battery page | Full-height battery outline with a fill that runs red to amber to green along its length, so a fuller battery reaches further into green; a shine sweeps across it every few seconds and it pulses below 20%. Then the percentage. While charging (reading above `BATTERY_RAW_CHARGING`) it shows a lightning bolt instead, and the fill keeps growing from empty to full |
 | Wi-Fi page | Signal bars, a green tick (connected) or red cross (not connected), and signal strength in dBm |
 | Amber dot, top right | Time is from the onboard clock chip; no server sync since power-up yet |
 | Red dot, top right | Last successful sync is older than `STALE_AFTER_HOURS` |
@@ -19,7 +19,7 @@ A minimal clock firmware for the **Ulanzi TC001** (ESP32, 8×32 LEDs). It gets i
 
 The corner dot shows on every page. The brightness setting is remembered across power cycles; the page is not, so the clock always starts on the clock.
 
-The battery meter reads high while the clock is plugged in and charging. If it is off on battery power too, calibrate `BATTERY_RAW_EMPTY` and `BATTERY_RAW_FULL` in `include/config.h`: `pio device monitor` prints the raw reading once a minute.
+The battery meter reads high while the clock is plugged in and charging, so once the reading passes `BATTERY_RAW_CHARGING` the battery page shows a charging screen instead of a percentage. Early in a charge from nearly flat the reading can stay below that, so the percentage shows (too high) until it catches up. If it is off on battery power too, calibrate `BATTERY_RAW_EMPTY` and `BATTERY_RAW_FULL` in `include/config.h`: `pio device monitor` prints the raw reading once a minute.
 
 ## Network behaviour
 

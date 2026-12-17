@@ -1,5 +1,7 @@
 #include "clockface.h"
 
+#include <math.h>
+
 namespace cf {
 
 namespace {
@@ -37,6 +39,9 @@ const uint8_t kSmallDash[5] = {0, 0, 0b111, 0, 0};
 
 const uint8_t kSmallPercent[5] = {0b101, 0b001, 0b010, 0b100, 0b101};
 
+// 5x8 lightning bolt for the charging screen, bit 4 = leftmost column.
+const uint8_t kBolt[8] = {0b00011, 0b00110, 0b01100, 0b11111, 0b00110, 0b01100, 0b11000, 0b10000};
+
 // 5x5 icons for the Wi-Fi page, bit 4 = leftmost column.
 const uint8_t kCheckMark[5] = {0b00000, 0b00001, 0b00010, 0b10100, 0b01000};
 const uint8_t kCross[5] = {0b10001, 0b01010, 0b00100, 0b01010, 0b10001};
@@ -44,6 +49,7 @@ const uint8_t kCross[5] = {0b10001, 0b01010, 0b00100, 0b01010, 0b10001};
 const RGB kAmber = {255, 120, 0};
 const RGB kRed = {255, 0, 0};
 const RGB kGreen = {0, 200, 0};
+const RGB kBoltYellow = {255, 220, 0};
 
 RGB scale(RGB c, int num, int den) {
   return {static_cast<uint8_t>(c.r * num / den), static_cast<uint8_t>(c.g * num / den),
@@ -197,6 +203,30 @@ void renderClock(const State& s, Frame& f) {
 
 constexpr uint32_t kShineSweepMs = 1500;  // a shine crosses the battery fill...
 constexpr uint32_t kShinePeriodMs = 4000; // ...once every this often
+constexpr uint32_t kChargeFillMs = 2000;  // charging: the fill grows from empty to full...
+constexpr uint32_t kChargeHoldMs = 600;   // ...stays full this long, then starts again
+
+// Fill colour for a column: red at the empty end, amber in the middle, green at the full end.
+RGB batteryFillColor(int column, int fillWidth) {
+  const int position = column * 1000 / (fillWidth - 1);
+  return position < 500 ? blend(kRed, kAmber, position, 500) : blend(kAmber, kGreen, position - 500, 500);
+}
+
+// Charging: the fill keeps growing from empty to full (or sits full when calm),
+// with a lightning bolt in place of the percentage, which reads falsely high on
+// charge.
+void renderCharging(const State& s, Frame& f, int bodyLeft, int bodyTop, int bodyBottom, int fillWidth) {
+  int fillColumns = fillWidth;
+  if (!s.calm) {
+    const uint32_t phase = s.animationMs % (kChargeFillMs + kChargeHoldMs);
+    if (phase < kChargeFillMs) fillColumns = 1 + static_cast<int>(phase * fillWidth / kChargeFillMs);
+  }
+  for (int column = 0; column < fillColumns; ++column) {
+    const RGB color = batteryFillColor(column, fillWidth);
+    for (int y = bodyTop + 1; y < bodyBottom; ++y) f.set(bodyLeft + 1 + column, y, color);
+  }
+  glyph(f, kBolt, 5, 8, 21, 0, kBoltYellow);
+}
 
 // A full-height battery on the left with a red-to-green fill, percentage on the right.
 void renderBattery(const State& s, Frame& f) {
@@ -210,15 +240,19 @@ void renderBattery(const State& s, Frame& f) {
     f.set(bodyRight, y, s.color);
   }
   for (int y = 2; y <= 5; ++y) f.set(bodyRight + 1, y, s.color);  // the terminal nub
+  const int fillWidth = bodyRight - bodyLeft - 1;  // 13 columns inside the outline
+
+  if (s.batteryCharging) {
+    renderCharging(s, f, bodyLeft, bodyTop, bodyBottom, fillWidth);
+    return;
+  }
 
   int percent = s.batteryPercent;
   if (percent < 0) percent = 0;
   if (percent > 100) percent = 100;
 
-  // Fill: 13 columns inside the outline; any charge at all lights at least one.
-  // Each column takes its colour from where it sits: red at the empty end,
-  // amber in the middle, green at the full end.
-  const int fillWidth = bodyRight - bodyLeft - 1;
+  // Fill: any charge at all lights at least one column. Each column takes its
+  // colour from where it sits, so a fuller battery reaches further into green.
   int fillColumns = (percent * fillWidth + 50) / 100;
   if (percent > 0 && fillColumns == 0) fillColumns = 1;
 
@@ -232,8 +266,7 @@ void renderBattery(const State& s, Frame& f) {
   const RGB white = {255, 255, 255};
 
   for (int column = 0; column < fillColumns; ++column) {
-    const int position = column * 1000 / (fillWidth - 1);
-    RGB color = position < 500 ? blend(kRed, kAmber, position, 500) : blend(kAmber, kGreen, position - 500, 500);
+    RGB color = batteryFillColor(column, fillWidth);
     const int distance = column > shineColumn ? column - shineColumn : shineColumn - column;
     if (distance == 0) color = blend(color, white, 1, 2);
     else if (distance == 1) color = blend(color, white, 1, 5);
@@ -316,6 +349,18 @@ RGB timeOfDayColor(int minuteOfDay, int sunriseMinute, int sunsetMinute) {
   return night;
 }
 
+RGB darken(RGB c, int darkness) {
+  if (darkness <= 0) return c;
+  if (darkness > 1000) darkness = 1000;
+  const uint8_t strongest = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b);
+  if (strongest == 0) return c;
+  const float exponent = 3.0f * darkness / 1000;
+  auto fade = [strongest, exponent](uint8_t channel) {
+    return static_cast<uint8_t>(lroundf(channel * powf(static_cast<float>(channel) / strongest, exponent)));
+  };
+  return {fade(c.r), fade(c.g), fade(c.b)};
+}
+
 int batteryPercentFromRaw(int raw, int rawEmpty, int rawFull) {
   if (rawFull <= rawEmpty) return 0;  // bad calibration
   const int percent = (raw - rawEmpty) * 100 / (rawFull - rawEmpty);
@@ -347,6 +392,10 @@ void render(const State& s, Frame& f) {
     renderWifi(s, f);
   else
     renderClock(s, f);
+
+  if (s.darkness > 0)
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) f.px[y][x] = darken(f.px[y][x], s.darkness);
 
   // The corner dot sits at (31,0), which no page uses, so it shows on all of them.
   if (s.status == Status::RtcOnly) f.set(W - 1, 0, kAmber);

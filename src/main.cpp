@@ -64,6 +64,7 @@ IPAddress ntpServer;
 // ---- state ------------------------------------------------------------------
 cf::Page page = cf::Page::Clock;  // not saved: the clock always starts on the clock
 float batteryRaw = -1;            // smoothed ADC reading, negative until first sample
+bool batteryCharging = false;     // reading is above what a resting battery reaches
 int manualLevel = -1;  // -1 = automatic, otherwise 0..9
 float autoBrightness = BRIGHTNESS_MIN;
 
@@ -271,6 +272,16 @@ bool calmDisplay() {
   return calm;
 }
 
+// How far into the dim range the display is: 0 at DARKEN_BRIGHTNESS and above,
+// 1000 at BRIGHTNESS_MIN and below.
+int darkness() {
+  if (DARKEN_BRIGHTNESS <= BRIGHTNESS_MIN) return 0;
+  const int brightness = currentBrightness();
+  if (brightness >= DARKEN_BRIGHTNESS) return 0;
+  if (brightness <= BRIGHTNESS_MIN) return 1000;
+  return (DARKEN_BRIGHTNESS - brightness) * 1000 / (DARKEN_BRIGHTNESS - BRIGHTNESS_MIN);
+}
+
 // ---- battery ------------------------------------------------------------------
 int batteryPercent() {
   if (batteryRaw < 0) return 0;
@@ -285,9 +296,17 @@ void updateBattery() {
   const float sample = analogRead(PIN_BATTERY);
   batteryRaw = batteryRaw < 0 ? sample : batteryRaw + (sample - batteryRaw) * 0.1f;
 
+  // A charger holds the battery above its resting full voltage, so a reading
+  // past BATTERY_RAW_CHARGING means it is plugged in. The margin stops it
+  // flicking between the two screens as the reading wavers.
+  constexpr int chargingMargin = 10;
+  if (batteryCharging && batteryRaw < BATTERY_RAW_CHARGING - chargingMargin) batteryCharging = false;
+  else if (!batteryCharging && batteryRaw > BATTERY_RAW_CHARGING) batteryCharging = true;
+
   if (lastLogMs == 0 || millis() - lastLogMs >= 60000) {  // for calibrating config.h
     lastLogMs = millis();
-    Serial.printf("Battery: raw %d, %d%%\n", (int)lroundf(batteryRaw), batteryPercent());
+    Serial.printf("Battery: raw %d, %d%%%s\n", (int)lroundf(batteryRaw), batteryPercent(),
+                  batteryCharging ? ", charging" : "");
   }
 }
 
@@ -407,8 +426,10 @@ void drawClock() {
   s.valid = timeValid();
   s.use12h = USE_12_HOUR;
   s.calm = calmDisplay();
+  s.darkness = darkness();
   s.page = page;
   s.batteryPercent = batteryPercent();
+  s.batteryCharging = batteryCharging;
   s.wifiConnected = WiFi.status() == WL_CONNECTED;
   s.wifiRssi = s.wifiConnected ? WiFi.RSSI() : 0;
   s.color = {CLOCK_COLOR_R, CLOCK_COLOR_G, CLOCK_COLOR_B};
@@ -436,8 +457,13 @@ void drawClock() {
 
   cf::render(s, frame);
 
-  const uint16_t scale = currentBrightness() + 1;
-  auto dim = [scale](uint8_t channel) { return (uint8_t)((channel * scale) >> 8); };
+  // Brightness, taken down to half again as the colours darken. Rounded rather
+  // than truncated so the faint channels darken() leaves still show.
+  const uint32_t numerator = (uint32_t)(currentBrightness() + 1) * (2000 - s.darkness);
+  constexpr uint32_t denominator = 256UL * 2000;
+  auto dim = [numerator](uint8_t channel) {
+    return (uint8_t)((channel * numerator + denominator / 2) / denominator);
+  };
   for (int y = 0; y < cf::H; ++y)
     for (int x = 0; x < cf::W; ++x) {
       const cf::RGB& c = frame.px[y][x];

@@ -56,8 +56,14 @@
 #define SECONDS_COLOR_B  242
 
 // Auto-brightness limits (0-255). The light sensor picks a value between them.
-#define BRIGHTNESS_MIN    4
+#define BRIGHTNESS_MIN    2
 #define BRIGHTNESS_MAX   90
+
+// Below this brightness (0-255) the colours also darken as the display dims:
+// the weaker colour channels fade out faster than the strongest, so each colour
+// turns deeper instead of washing out, and everything drops to about half
+// brightness by BRIGHTNESS_MIN. Set to 0 to dim by brightness alone.
+#define DARKEN_BRIGHTNESS  20
 
 // At or below roughly this brightness (0-255) the display goes calm: digits
 // change without rolling, the colon stays on, and the battery shine and pulse
@@ -65,9 +71,16 @@
 #define CALM_BRIGHTNESS  20
 
 // ---- Battery meter ----------------------------------------------------------
-// Raw readings of the battery pin at empty and full (AWTRIX's TC001 defaults).
-// Units vary a little: if the meter is off, run `pio device monitor`, note the
+// Raw 12-bit readings (0-4095) of the battery pin at empty and full: AWTRIX's
+// TC001 defaults (475 and 665 on a 0-1023 scale) times four. Units vary a
+// little: if the meter is off, run `pio device monitor`, note the
 // "Battery: raw" value when fully charged and when nearly flat, and put those
 // numbers here.
-#define BATTERY_RAW_EMPTY  475
-#define BATTERY_RAW_FULL   665
+#define BATTERY_RAW_EMPTY  1900
+#define BATTERY_RAW_FULL   2660
+
+// A charger pushes the reading above where a resting full battery sits, so
+// above this the battery page shows a charging screen instead of a falsely high
+// percentage (this TC001 reads about 2706 on charge). It only catches the later
+// part of a charge: a nearly flat battery on charge can read below it at first.
+#define BATTERY_RAW_CHARGING  2690
